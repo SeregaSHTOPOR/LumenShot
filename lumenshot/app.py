@@ -691,6 +691,25 @@ class LumenShotApp(QObject):
         win.raise_()
         win.activateWindow()
 
+    def open_first_run_wizard(self) -> None:
+        """Show the First-Run Personalization Wizard (Language, Style + Live Preview, Video Guide choice)."""
+        from .first_run import FirstRunWizard
+
+        wiz = FirstRunWizard(self._config)
+        wiz.completed.connect(self._on_first_run_completed)
+        wiz.finished.connect(lambda: wiz.deleteLater())
+        self._first_run_dlg = wiz
+        wiz.show()
+        wiz.raise_()
+        wiz.activateWindow()
+
+    def _on_first_run_completed(self, show_tutorial: bool) -> None:
+        self._first_run_dlg = None
+        set_language(self._config.language)
+        self._refresh_menu_labels()
+        if show_tutorial:
+            self.open_tutorial()
+
     def open_tutorial(self) -> None:
         if self._tutorial_dlg is not None:
             self._tutorial_dlg.raise_()

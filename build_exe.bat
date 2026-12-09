@@ -6,14 +6,15 @@ echo [1/2] Generating LumenShot Windows icon...
 ".venv\Scripts\python.exe" -c "from pathlib import Path; from PySide6.QtWidgets import QApplication; from lumenshot.icons import export_ico_file; app = QApplication([]); export_ico_file(Path('assets/lumenshot.ico')); print('Icon generated.')"
 if errorlevel 1 exit /b 1
 
-echo [2/2] Building standalone dist\LumenShot.exe...
+echo [2/2] Building fast, Defender-friendly --onedir dist\LumenShot\LumenShot.exe...
 ".venv\Scripts\pyinstaller.exe" ^
     --noconfirm ^
     --clean ^
     --windowed ^
-    --onefile ^
+    --onedir ^
     --name LumenShot ^
     --icon "assets\lumenshot.ico" ^
+    --version-file "version_info.txt" ^
     --collect-binaries pyzbar ^
     --exclude-module PySide6.QtWebEngineCore ^
     --exclude-module PySide6.QtWebEngineWidgets ^
@@ -34,5 +35,5 @@ echo [2/2] Building standalone dist\LumenShot.exe...
 
 if errorlevel 1 exit /b 1
 echo.
-echo Build complete: "%~dp0dist\LumenShot.exe"
+echo Build complete: "%~dp0dist\LumenShot\LumenShot.exe"
 endlocal

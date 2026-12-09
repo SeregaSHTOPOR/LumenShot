@@ -1,0 +1,79 @@
+name: Build LumenShot Installer
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate application icon
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -c "from pathlib import Path; from PySide6.QtWidgets import QApplication; from lumenshot.icons import export_ico_file; app = QApplication([]); export_ico_file(Path('assets/lumenshot.ico')); print('Icon generated.')"
+
+      - name: Build LumenShot (--onedir)
+        run: |
+          pyinstaller `
+            --noconfirm `
+            --clean `
+            --windowed `
+            --onedir `
+            --name LumenShot `
+            --icon "assets\lumenshot.ico" `
+            --version-file "version_info.txt" `
+            --collect-binaries pyzbar `
+            --exclude-module PySide6.QtWebEngineCore `
+            --exclude-module PySide6.QtWebEngineWidgets `
+            --exclude-module PySide6.QtWebEngineQuick `
+            --exclude-module PySide6.QtPdf `
+            --exclude-module PySide6.QtPdfWidgets `
+            --exclude-module PySide6.Qt3DCore `
+            --exclude-module PySide6.Qt3DRender `
+            --exclude-module PySide6.QtMultimedia `
+            --exclude-module PySide6.QtMultimediaWidgets `
+            --exclude-module PySide6.QtQml `
+            --exclude-module PySide6.QtQuick `
+            --exclude-module PySide6.QtQuickWidgets `
+            --exclude-module PySide6.QtDesigner `
+            --exclude-module PySide6.QtSql `
+            --exclude-module PySide6.QtTest `
+            main.py
+
+      - name: Compile Inno Setup 6 installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "lumenshot.iss"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumenShot_Setup
+          path: dist/LumenShot_Setup.exe
+          if-no-files-found: error

@@ -21,3 +21,19 @@ python -m venv .venv
 build_installer.bat
 ```
 Готовый установщик появится в `dist\LumenShot_Setup.exe`.
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Committers and Reviewers:** [SeregaSHTOPOR](https://github.com/SeregaSHTOPOR)
+- **Approvers:** [SeregaSHTOPOR](https://github.com/SeregaSHTOPOR)
+- **Build & Distribution:** Official Windows installers (`LumenShot_Setup.exe`) are built via GitHub Actions from this repository and distributed through GitHub Releases.
+
+## Privacy Policy
+
+LumenShot is an offline-first desktop application. This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+## License
+
+Released under the [MIT License](LICENSE).

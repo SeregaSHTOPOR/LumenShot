@@ -22,13 +22,11 @@ build_installer.bat
 ```
 Готовый установщик появится в `dist\LumenShot_Setup.exe`.
 
-## Code Signing Policy
+## Примечание про Windows SmartScreen
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+LumenShot — бесплатное приложение с полностью открытым исходным кодом и прозрачной автоматической сборкой в GitHub Actions. Поскольку установщик пока не имеет платной цифровой подписи (Code Signing), при первом запуске Windows SmartScreen может показать окно *«Система Windows защитила ваш компьютер»*. Чтобы установить программу, нажмите **«Подробнее» → «Выполнить в любом случае»**.
 
-- **Committers and Reviewers:** [SeregaSHTOPOR](https://github.com/SeregaSHTOPOR)
-- **Approvers:** [SeregaSHTOPOR](https://github.com/SeregaSHTOPOR)
-- **Build & Distribution:** Official Windows installers (`LumenShot_Setup.exe`) are built via GitHub Actions from this repository and distributed through GitHub Releases.
+> **Note:** LumenShot is open-source and built transparently via GitHub Actions. Because the installer is currently unsigned, Windows SmartScreen may show an *"Unrecognized app"* prompt on first run — click **More info → Run anyway** to proceed.
 
 ## Privacy Policy
 

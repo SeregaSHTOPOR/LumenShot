@@ -2,7 +2,7 @@
 ; Standard Windows installer (no nested PyInstaller dropper, Defender-friendly, native Windows Uninstall)
 
 #define MyAppName "LumenShot"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "SeregaSHTOPOR"
 #define MyAppURL "https://github.com/SeregaSHTOPOR/LumenShot"
 #define MyAppExeName "LumenShot.exe"

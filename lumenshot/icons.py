@@ -601,6 +601,27 @@ def _draw_glyph_geometry(p: QPainter, name: str, c: QColor, pen: QPen) -> None:
         p.drawLine(QPointF(7.6, 11.4), QPointF(10.0, 14.0))
         p.drawLine(QPointF(12.4, 11.4), QPointF(10.0, 14.0))
 
+    elif name == "shapes":
+        # Composite multi-shape glyph: triangle + overlapping circle + small square
+        tri = QPolygonF([QPointF(7.2, 3.2), QPointF(11.4, 10.2), QPointF(3.0, 10.2)])
+        p.drawPolygon(tri)
+        p.drawEllipse(QRectF(10.0, 9.6, 6.6, 6.6))
+        p.drawRoundedRect(QRectF(3.4, 11.6, 5.2, 5.0), 1.0, 1.0)
+
+    elif name == "sticker":
+        # Peeled happy sticker circle with folded corner
+        p.drawEllipse(QRectF(3.4, 3.4, 13.2, 13.2))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c)
+        p.drawEllipse(QPointF(7.8, 8.2), 1.15, 1.15)
+        p.drawEllipse(QPointF(12.2, 8.2), 1.15, 1.15)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        smile = QPainterPath()
+        smile.moveTo(7.0, 11.5)
+        smile.quadTo(10.0, 14.2, 13.0, 11.5)
+        p.drawPath(smile)
+
 
 def make_tool_icon(
     name: str,

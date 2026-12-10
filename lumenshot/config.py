@@ -76,6 +76,8 @@ class AppConfig:
     image_format: str = "PNG"  # "PNG" | "JPEG" | "WEBP"
     jpeg_quality: int = 92
     filename_prefix: str = "LumenShot"
+    record_format: str = "mp4"  # "mp4" | "gif" | "webp" | "apng" | "avi" | "webm" | "mkv"
+    record_fps: int = 15  # 10..30
 
     # Drawing defaults
     last_color: str = "#FF3B5C"

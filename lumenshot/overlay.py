@@ -24,7 +24,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QColorDialog,
     QFrame,
     QGraphicsDropShadowEffect,
     QGridLayout,
@@ -51,21 +50,15 @@ from .capture import DesktopSnapshot
 from .config import AppConfig
 from .i18n import tr
 from .icons import make_tool_icon
+from .overlay_popovers import (
+    PALETTE_COLORS,
+    InlineColorPopover,
+    ShapePickerPopover,
+    StickerPickerPopover,
+    make_shape_preview_icon,
+)
 from .theme import build_toolbar_qss
 from .watermark import apply_watermark
-
-PALETTE_COLORS = [
-    "#FF3B5C",  # Vibrant Crimson
-    "#FF7A1A",  # Modern Orange
-    "#FACC15",  # Sun Yellow
-    "#22C55E",  # Emerald
-    "#06B6D4",  # Cyan
-    "#6366F1",  # Indigo
-    "#A855F7",  # Purple
-    "#EC4899",  # Pink
-    "#FFFFFF",  # White
-    "#0F172A",  # Slate Dark
-]
 
 STROKE_WIDTHS = [2, 4, 7, 12]
 
@@ -122,57 +115,6 @@ def _add_shadow(widget: QWidget) -> None:
     shadow.setOffset(0, 6)
     shadow.setColor(QColor(0, 0, 0, 150))
     widget.setGraphicsEffect(shadow)
-
-
-class ColorPopover(QFrame):
-    color_selected = Signal(QColor)
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setObjectName("FloatingBar")
-        self.setStyleSheet(TOOLBAR_QSS)
-        _add_shadow(self)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(6)
-
-        for hex_col in PALETTE_COLORS:
-            btn = QPushButton(self)
-            btn.setFixedSize(22, 22)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(
-                f"QPushButton {{ background-color: {hex_col}; border-radius: 11px; "
-                f"border: 2px solid rgba(255,255,255,0.28); }}"
-                f"QPushButton:hover {{ border: 2px solid #FFFFFF; }}"
-            )
-            btn.clicked.connect(lambda checked=False, c=hex_col: self._pick(QColor(c)))
-            layout.addWidget(btn)
-
-        custom_btn = QPushButton("+", self)
-        custom_btn.setFixedSize(22, 22)
-        custom_btn.setToolTip("Выбрать свой цвет")
-        custom_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        custom_btn.setStyleSheet(
-            "QPushButton { background-color: rgba(255,255,255,0.12); color: #FFFFFF; "
-            "border-radius: 11px; font-weight: bold; font-size: 13px; border: 1px solid rgba(255,255,255,0.25); }"
-            "QPushButton:hover { background-color: rgba(255,255,255,0.22); }"
-        )
-        custom_btn.clicked.connect(self._open_dialog)
-        layout.addWidget(custom_btn)
-
-        self.adjustSize()
-        self.hide()
-
-    def _pick(self, color: QColor) -> None:
-        self.hide()
-        self.color_selected.emit(color)
-
-    def _open_dialog(self) -> None:
-        self.hide()
-        col = QColorDialog.getColor(QColor("#FF3B5C"), self.parentWidget(), "Выберите цвет")
-        if col.isValid():
-            self.color_selected.emit(col)
 
 
 class ThicknessPopover(QFrame):
@@ -355,6 +297,9 @@ class CaptureOverlay(QWidget):
 
         # Annotation state
         self._active_tool: Optional[str] = None
+        self._active_shape_kind: str = "rect"
+        self._active_sticker_id: str = "stamp_top_secret"
+        self._sticker_size: int = 92
         self._active_color = QColor(config.last_color)
         self._stroke_width = int(config.last_stroke_width)
         self._font_size = int(config.last_font_size)
@@ -389,9 +334,17 @@ class CaptureOverlay(QWidget):
         self._toolbar_qss = build_toolbar_qss(self._tokens)
         self._tool_buttons: Dict[str, QPushButton] = {}
         self._build_toolbars()
-        self._color_popover = ColorPopover(self)
-        self._color_popover.setStyleSheet(self._toolbar_qss)
+        self._color_popover = InlineColorPopover(
+            self._active_color,
+            list(config.recent_colors or []),
+            self._tokens,
+            self,
+        )
         self._color_popover.color_selected.connect(self._on_color_changed)
+        self._color_popover.size_changed.connect(self._reposition_color_popover)
+        self._shape_popover = ShapePickerPopover(self._active_shape_kind, self._tokens, self)
+        self._shape_popover.shape_selected.connect(self._on_shape_selected)
+        self._sticker_popover: Optional[StickerPickerPopover] = None  # Lazy-built on first click
         self._thickness_popover = ThicknessPopover(self)
         self._thickness_popover.setStyleSheet(self._toolbar_qss)
         self._thickness_popover.width_selected.connect(self._on_width_changed)
@@ -424,13 +377,14 @@ class CaptureOverlay(QWidget):
             ("pen", "Карандаш (1)"),
             ("line", "Линия (2)"),
             ("arrow", "Стрелка (3) • Нажатие колёсика — сменить направление"),
-            ("rect", "Прямоугольник (4) • F — заливка"),
-            ("ellipse", "Эллипс (5) • F — заливка"),
+            ("shape", "Фигуры: 20 форм (4) • Shift — ровно • F — заливка"),
+            ("ellipse", "Эллипс / Круг (5) • Shift — круг • F — заливка"),
             ("marker", "Маркер (6)"),
             ("text", "Текст (7) • F — на плашке"),
             ("blur", "Размытие / Пикселизация (8)"),
             ("step", "Нумерация шагов ① ② ③ (9)"),
             ("spotlight", "Фокус / Прожектор — затемнить всё вокруг (S)"),
+            ("sticker", "Стикеры: 280+ стикеров (K) • Колёсико — размер"),
         ]
         st, acc = self._tokens.style, self._tokens.accent
         for idx, (key, tip) in enumerate(tools):
@@ -438,7 +392,8 @@ class CaptureOverlay(QWidget):
             btn.setFixedSize(34, 34)
             btn.setCheckable(True)
             btn.setToolTip(tip)
-            btn.setIcon(make_tool_icon(key, style=st, accent=acc))
+            icon_key = "shapes" if key == "shape" else key
+            btn.setIcon(make_tool_icon(icon_key, style=st, accent=acc))
             btn.setIconSize(QSize(20, 20))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda checked=False, t=key: self._toggle_tool(t))
@@ -592,7 +547,7 @@ class CaptureOverlay(QWidget):
         if self._allow_record and self._config.enable_recorder:
             rec_btn = QPushButton(self._action_bar)
             rec_btn.setFixedSize(34, 34)
-            rec_btn.setToolTip("GIF / MP4 (Ctrl+R)")
+            rec_btn.setToolTip("Запись экрана: MP4 / GIF / WebP / AVI (Ctrl+R)")
             rec_btn.setIcon(make_tool_icon("record", style=st, accent=acc))
             rec_btn.setIconSize(QSize(19, 19))
             rec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -661,11 +616,69 @@ class CaptureOverlay(QWidget):
         self._color_btn.setIcon(QIcon(pm))
         self._color_btn.setIconSize(QSize(20, 20))
 
-    def _toggle_tool(self, tool: str) -> None:
-        self._commit_text_editor()
+    def _hide_all_popovers(self) -> None:
         self._color_popover.hide()
+        self._shape_popover.hide()
+        if self._sticker_popover is not None:
+            self._sticker_popover.hide()
         self._thickness_popover.hide()
         self._beautify_popover.hide()
+
+    def _position_side_popover(self, popover: QWidget, anchor_btn: QPushButton) -> None:
+        bar_geo = self._draw_bar.geometry()
+        pw = popover.width()
+        ph = popover.height()
+        # Clamp within the monitor containing the draw bar
+        screen = QGuiApplication.screenAt(self.mapToGlobal(bar_geo.center())) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            sg = screen.geometry()
+            bounds = QRect(self.mapFromGlobal(sg.topLeft()), sg.size())
+        else:
+            bounds = self.rect()
+
+        x = bar_geo.left() - pw - 8
+        if x < bounds.left() + 8:
+            x = bar_geo.right() + 8
+        x = max(bounds.left() + 8, min(bounds.right() - pw - 8, x))
+        y = bar_geo.top() + anchor_btn.y() - 4
+        y = max(bounds.top() + 8, min(bounds.bottom() - ph - 8, y))
+        popover.move(x, y)
+
+    def _toggle_tool(self, tool: str) -> None:
+        self._commit_text_editor()
+        was_shape_open = self._shape_popover.isVisible()
+        was_sticker_open = self._sticker_popover is not None and self._sticker_popover.isVisible()
+        self._hide_all_popovers()
+
+        if tool == "shape":
+            self._active_tool = "shape"
+            self._selected_annotation = None
+            for key, btn in self._tool_buttons.items():
+                btn.setChecked(key == "shape")
+            if not was_shape_open:
+                self._shape_popover.set_selected_shape(self._active_shape_kind)
+                self._position_side_popover(self._shape_popover, self._tool_buttons["shape"])
+                self._shape_popover.show()
+                self._shape_popover.raise_()
+            self._update_cursor(self._cursor_pos)
+            self.update()
+            return
+
+        if tool == "sticker":
+            self._active_tool = "sticker"
+            self._selected_annotation = None
+            for key, btn in self._tool_buttons.items():
+                btn.setChecked(key == "sticker")
+            if self._sticker_popover is None:
+                self._sticker_popover = StickerPickerPopover(self._tokens, self)
+                self._sticker_popover.sticker_selected.connect(self._on_sticker_selected)
+            if not was_sticker_open:
+                self._position_side_popover(self._sticker_popover, self._tool_buttons["sticker"])
+                self._sticker_popover.show()
+                self._sticker_popover.raise_()
+            self._update_cursor(self._cursor_pos)
+            self.update()
+            return
 
         if self._active_tool == tool:
             self._active_tool = None
@@ -680,8 +693,38 @@ class CaptureOverlay(QWidget):
         self._update_cursor(self._cursor_pos)
         self.update()
 
+    def _on_shape_selected(self, shape_kind: str, title: str) -> None:
+        self._active_shape_kind = shape_kind
+        self._active_tool = "shape"
+        for key, btn in self._tool_buttons.items():
+            btn.setChecked(key == "shape")
+        glyph_col = (
+            "#00F0FF"
+            if self._tokens.style == "cyberpunk"
+            else ("#FCE3A6" if self._tokens.style == "steampunk" else "#E2E8F0")
+        )
+        self._tool_buttons["shape"].setIcon(make_shape_preview_icon(shape_kind, glyph_col, 20))
+        self._tool_buttons["shape"].setToolTip(f"Фигура: {title} (нажмите для выбора из 20 форм)")
+        self._show_hud(f"Фигура: {title}")
+        self.setFocus()
+        self._update_cursor(self._cursor_pos)
+        self.update()
+
+    def _on_sticker_selected(self, sticker_id: str, title: str) -> None:
+        self._active_sticker_id = sticker_id
+        self._active_tool = "sticker"
+        for key, btn in self._tool_buttons.items():
+            btn.setChecked(key == "sticker")
+        self._show_hud(f"Стикер: {title} • Колёсико — размер")
+        self.setFocus()
+        self._update_cursor(self._cursor_pos)
+        self.update()
+
     def _toggle_beautify_popover(self) -> None:
         self._color_popover.hide()
+        self._shape_popover.hide()
+        if self._sticker_popover is not None:
+            self._sticker_popover.hide()
         self._thickness_popover.hide()
         # Sync button check state to actual beautify_enabled while popover is open
         self._beautify_btn.setChecked(self._beautify_enabled)
@@ -740,47 +783,42 @@ class CaptureOverlay(QWidget):
             return 0
         return max(10, min(64, int(round(self._beautify_padding / max(1.0, self._snapshot.dpr * 0.7)))))
 
-    def _toggle_color_popover(self) -> None:
-        self._thickness_popover.hide()
+    def _reposition_color_popover(self) -> None:
         if self._color_popover.isVisible():
-            self._color_popover.hide()
+            self._position_side_popover(self._color_popover, self._color_btn)
+
+    def _toggle_color_popover(self) -> None:
+        was_visible = self._color_popover.isVisible()
+        self._hide_all_popovers()
+        if was_visible:
             return
-        bar_geo = self._draw_bar.geometry()
-        pw = self._color_popover.width()
-        ph = self._color_popover.height()
-        x = bar_geo.left() - pw - 8
-        if x < 8:
-            x = bar_geo.right() + 8
-        y = bar_geo.top() + self._color_btn.y() - 4
-        y = max(8, min(self.height() - ph - 8, y))
-        self._color_popover.move(x, y)
+        self._color_popover.set_current_color(self._active_color)
+        self._position_side_popover(self._color_popover, self._color_btn)
         self._color_popover.show()
         self._color_popover.raise_()
 
     def _toggle_thickness_popover(self) -> None:
-        self._color_popover.hide()
-        if self._thickness_popover.isVisible():
-            self._thickness_popover.hide()
+        was_visible = self._thickness_popover.isVisible()
+        self._hide_all_popovers()
+        if was_visible:
             return
-        bar_geo = self._draw_bar.geometry()
-        pw = self._thickness_popover.width()
-        ph = self._thickness_popover.height()
-        x = bar_geo.left() - pw - 8
-        if x < 8:
-            x = bar_geo.right() + 8
-        y = bar_geo.top() + self._thickness_btn.y() - 2
-        y = max(8, min(self.height() - ph - 8, y))
-        self._thickness_popover.move(x, y)
+        self._position_side_popover(self._thickness_popover, self._thickness_btn)
         self._thickness_popover.show()
         self._thickness_popover.raise_()
 
     def _on_color_changed(self, color: QColor) -> None:
         self._active_color = color
         self._config.last_color = color.name()
+        self._config.recent_colors = self._color_popover.recent_colors()
         self._config.save()
         self._update_color_button()
+        if self._selected_annotation is not None:
+            self._selected_annotation.color = QColor(color)
+            self.update()
         if self._text_editor is not None:
             self._style_text_editor()
+        self._show_hud(f"Цвет: {color.name().upper()}")
+        self.setFocus()
 
     def _on_width_changed(self, width: int) -> None:
         self._stroke_width = max(1, min(32, width))
@@ -839,9 +877,7 @@ class CaptureOverlay(QWidget):
         if self._selection.width() < 8 or self._selection.height() < 8:
             self._draw_bar.hide()
             self._action_bar.hide()
-            self._color_popover.hide()
-            self._thickness_popover.hide()
-            self._beautify_popover.hide()
+            self._hide_all_popovers()
             return
 
         pad = self._beautify_visual_pad()
@@ -1089,9 +1125,7 @@ class CaptureOverlay(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             return
 
-        self._color_popover.hide()
-        self._thickness_popover.hide()
-        self._beautify_popover.hide()
+        self._hide_all_popovers()
         pos = event.position().toPoint()
         self._cursor_pos = pos
 
@@ -1146,7 +1180,9 @@ class CaptureOverlay(QWidget):
                         width=self._stroke_width,
                         points=[QPointF(pos)],
                         reversed=self._arrow_reversed if self._active_tool == "arrow" else False,
-                        filled=self._fill_mode if self._active_tool in ("rect", "ellipse") else False,
+                        filled=self._fill_mode if self._active_tool in ("rect", "ellipse", "shape") else False,
+                        shape_kind=self._active_shape_kind if self._active_tool == "shape" else self._active_tool,
+                        sticker_id=self._active_sticker_id if self._active_tool == "sticker" else "",
                     )
                     self.update()
                     return
@@ -1242,13 +1278,23 @@ class CaptureOverlay(QWidget):
             if tool in ("pen", "marker"):
                 self._current_annotation.points.append(pt)
             else:
-                # Snap line/arrow to 45 deg when Shift is held
+                # Snap line/arrow to 45 deg or shapes/stickers to 1:1 when Shift is held
                 if tool in ("line", "arrow") and (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
                     p0 = self._current_annotation.points[0]
                     dx, dy = pt.x() - p0.x(), pt.y() - p0.y()
                     dist = math.hypot(dx, dy)
                     ang = round(math.atan2(dy, dx) / (math.pi / 4)) * (math.pi / 4)
                     pt = QPointF(p0.x() + math.cos(ang) * dist, p0.y() + math.sin(ang) * dist)
+                elif tool in ("rect", "ellipse", "shape", "sticker") and (
+                    event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                ):
+                    p0 = self._current_annotation.points[0]
+                    dx, dy = pt.x() - p0.x(), pt.y() - p0.y()
+                    side = max(abs(dx), abs(dy))
+                    pt = QPointF(
+                        p0.x() + (side if dx >= 0 else -side),
+                        p0.y() + (side if dy >= 0 else -side),
+                    )
                 if len(self._current_annotation.points) == 1:
                     self._current_annotation.points.append(pt)
                 else:
@@ -1270,7 +1316,20 @@ class CaptureOverlay(QWidget):
         if mode == "draw" and self._current_annotation is not None:
             ann = self._current_annotation
             self._current_annotation = None
-            if len(ann.points) >= 2 or ann.tool in ("pen", "marker"):
+            if ann.tool == "sticker":
+                # Single click stamps sticker at preview size; drag uses the exact drawn box
+                box = (
+                    QRectF(ann.points[0], ann.points[-1]).normalized()
+                    if len(ann.points) >= 2
+                    else QRectF()
+                )
+                if box.width() < 12 or box.height() < 12:
+                    r = self._sticker_default_rect(ann.points[0], ann.sticker_id)
+                    ann.points = [r.topLeft(), r.bottomRight()]
+                self._annotations.append(ann)
+                self._redo_stack.clear()
+                self._can_invert_last_arrow = False
+            elif len(ann.points) >= 2 or ann.tool in ("pen", "marker"):
                 self._annotations.append(ann)
                 self._redo_stack.clear()
                 self._can_invert_last_arrow = ann.tool == "arrow"
@@ -1312,9 +1371,26 @@ class CaptureOverlay(QWidget):
         ):
             self._emit_copy()
 
+    def _sticker_default_rect(self, center: QPointF, sticker_id: str) -> QRectF:
+        from .stickers import get_sticker
+
+        st = get_sticker(sticker_id)
+        s = float(self._sticker_size)
+        if st is not None and (
+            st.kind in ("stamp", "badge") or (st.kind == "special" and st.payload in ("glasses", "censor_bar", "ribbon"))
+        ):
+            w, h = s * 1.65, s * 0.92
+        else:
+            w, h = s, s
+        return QRectF(center.x() - w / 2.0, center.y() - h / 2.0, w, h)
+
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = 1 if event.angleDelta().y() > 0 else -1
-        if self._active_tool == "text":
+        if self._active_tool == "sticker":
+            self._sticker_size = max(32, min(260, self._sticker_size + delta * 12))
+            self._show_hud(f"Размер стикера: {self._sticker_size} px")
+            self.update()
+        elif self._active_tool == "text":
             self._font_size = max(10, min(72, self._font_size + delta * 2))
             self._config.last_font_size = self._font_size
             self._config.save()
@@ -1339,12 +1415,13 @@ class CaptureOverlay(QWidget):
                 return
             if (
                 self._color_popover.isVisible()
+                or self._shape_popover.isVisible()
+                or (self._sticker_popover is not None and self._sticker_popover.isVisible())
                 or self._thickness_popover.isVisible()
                 or self._beautify_popover.isVisible()
             ):
-                self._color_popover.hide()
-                self._thickness_popover.hide()
-                self._beautify_popover.hide()
+                self._hide_all_popovers()
+                self.setFocus()
                 return
             if self._selected_annotation is not None:
                 self._selected_annotation = None
@@ -1356,7 +1433,8 @@ class CaptureOverlay(QWidget):
             self.close()
             return
 
-        if self._text_editor is not None and self._text_editor.hasFocus():
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QLineEdit):
             super().keyPressEvent(event)
             return
 
@@ -1423,12 +1501,15 @@ class CaptureOverlay(QWidget):
             if (key == Qt.Key.Key_S or vk == ord("S")) and not self._selection.isEmpty():
                 self._toggle_tool("spotlight")
                 return
+            if (key == Qt.Key.Key_K or vk == ord("K")) and not self._selection.isEmpty():
+                self._toggle_tool("sticker")
+                return
             num_tools = {
                 Qt.Key.Key_0: "select",
                 Qt.Key.Key_1: "pen",
                 Qt.Key.Key_2: "line",
                 Qt.Key.Key_3: "arrow",
-                Qt.Key.Key_4: "rect",
+                Qt.Key.Key_4: "shape",
                 Qt.Key.Key_5: "ellipse",
                 Qt.Key.Key_6: "marker",
                 Qt.Key.Key_7: "text",
@@ -1628,6 +1709,7 @@ class CaptureOverlay(QWidget):
             for ann in all_anns:
                 if ann.tool != "spotlight":
                     draw_annotation(p, ann, source_pixmap=self._snapshot.pixmap, dpr=dpr)
+            self._paint_sticker_ghost(p)
             if self._selected_annotation is not None:
                 srect = annotation_visual_rect(self._selected_annotation)
                 if not srect.isEmpty():
@@ -1651,6 +1733,7 @@ class CaptureOverlay(QWidget):
             for ann in all_anns:
                 if ann.tool != "spotlight":
                     draw_annotation(p, ann, source_pixmap=self._snapshot.pixmap, dpr=self._snapshot.dpr)
+            self._paint_sticker_ghost(p)
             if self._selected_annotation is not None:
                 srect = annotation_visual_rect(self._selected_annotation)
                 if not srect.isEmpty():
@@ -1737,6 +1820,22 @@ class CaptureOverlay(QWidget):
             self._paint_hud_pill(p, self._hud_text)
 
         p.end()
+
+    def _paint_sticker_ghost(self, p: QPainter) -> None:
+        if (
+            self._active_tool == "sticker"
+            and self._active_sticker_id
+            and self._drag_mode is None
+            and self._selection.contains(self._cursor_pos)
+            and (self._sticker_popover is None or not self._sticker_popover.isVisible())
+        ):
+            from .stickers import draw_sticker
+
+            p.save()
+            p.setOpacity(0.68)
+            ghost_r = self._sticker_default_rect(QPointF(self._cursor_pos), self._active_sticker_id)
+            draw_sticker(p, self._active_sticker_id, ghost_r)
+            p.restore()
 
     def _paint_crosshair_and_hint(self, p: QPainter) -> None:
         cx, cy = self._cursor_pos.x(), self._cursor_pos.y()

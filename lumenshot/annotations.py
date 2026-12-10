@@ -1,10 +1,10 @@
-"""Annotation items and high-DPI painter renderer for LumenShot."""
+"""Annotation items, 20 geometric vector shapes, stickers, and HiDPI renderer for LumenShot."""
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
@@ -19,10 +19,36 @@ from PySide6.QtGui import (
     QPolygonF,
 )
 
+# 20 distinct vector shapes for the Shape Picker
+SHAPE_CATALOG: List[Tuple[str, str]] = [
+    ("rect", "Прямоугольник"),
+    ("rounded_rect", "Скруглённый прямоугольник"),
+    ("ellipse", "Эллипс / Круг"),
+    ("triangle", "Треугольник"),
+    ("right_triangle", "Прямоугольный треугольник"),
+    ("diamond", "Ромб"),
+    ("pentagon", "Пятиугольник"),
+    ("hexagon", "Шестиугольник"),
+    ("octagon", "Восьмиугольник"),
+    ("star5", "Звезда (5 лучей)"),
+    ("star6", "Звезда (6 лучей)"),
+    ("heart", "Сердце"),
+    ("speech", "Облачко диалога"),
+    ("cloud", "Облако"),
+    ("lightning", "Молния"),
+    ("plus", "Плюс"),
+    ("check", "Галочка"),
+    ("cross", "Крестик"),
+    ("block_arrow", "Широкая стрелка"),
+    ("shield", "Щит"),
+]
+
+STROKE_ONLY_SHAPES = {"check", "cross"}
+
 
 @dataclass
 class Annotation:
-    tool: str  # "pen" | "line" | "arrow" | "rect" | "ellipse" | "marker" | "text" | "blur" | "step" | "spotlight"
+    tool: str  # "pen" | "line" | "arrow" | "rect" | "ellipse" | "shape" | "sticker" | "marker" | "text" | "blur" | "step" | "spotlight"
     color: QColor
     width: int
     points: List[QPointF] = field(default_factory=list)
@@ -31,9 +57,191 @@ class Annotation:
     reversed: bool = False
     step_number: int = 1
     filled: bool = False
+    shape_kind: str = "rect"
+    sticker_id: str = ""
 
     def bounding_rect(self) -> QRectF:
         return annotation_visual_rect(self)
+
+
+def _regular_polygon_path(rect: QRectF, sides: int, start_deg: float = -90.0) -> QPainterPath:
+    cx, cy = rect.center().x(), rect.center().y()
+    rx, ry = rect.width() / 2.0, rect.height() / 2.0
+    path = QPainterPath()
+    for i in range(sides):
+        ang = math.radians(start_deg + i * (360.0 / sides))
+        pt = QPointF(cx + math.cos(ang) * rx, cy + math.sin(ang) * ry)
+        if i == 0:
+            path.moveTo(pt)
+        else:
+            path.lineTo(pt)
+    path.closeSubpath()
+    return path
+
+
+def _star_path(rect: QRectF, points_count: int, inner_ratio: float = 0.42) -> QPainterPath:
+    cx, cy = rect.center().x(), rect.center().y()
+    rx, ry = rect.width() / 2.0, rect.height() / 2.0
+    path = QPainterPath()
+    total = points_count * 2
+    for i in range(total):
+        ang = math.radians(-90.0 + i * (360.0 / total))
+        scale = 1.0 if i % 2 == 0 else inner_ratio
+        pt = QPointF(cx + math.cos(ang) * rx * scale, cy + math.sin(ang) * ry * scale)
+        if i == 0:
+            path.moveTo(pt)
+        else:
+            path.lineTo(pt)
+    path.closeSubpath()
+    return path
+
+
+def build_shape_path(shape_kind: str, rect: QRectF) -> QPainterPath:
+    """Build a crisp vector QPainterPath for any of the 20 shapes inside rect."""
+    x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+    path = QPainterPath()
+
+    if shape_kind == "rect":
+        path.addRoundedRect(rect, 2.5, 2.5)
+    elif shape_kind == "rounded_rect":
+        rad = min(w, h) * 0.26
+        path.addRoundedRect(rect, rad, rad)
+    elif shape_kind == "ellipse":
+        path.addEllipse(rect)
+    elif shape_kind == "triangle":
+        path.moveTo(x + w * 0.5, y)
+        path.lineTo(x + w, y + h)
+        path.lineTo(x, y + h)
+        path.closeSubpath()
+    elif shape_kind == "right_triangle":
+        path.moveTo(x, y)
+        path.lineTo(x + w, y + h)
+        path.lineTo(x, y + h)
+        path.closeSubpath()
+    elif shape_kind == "diamond":
+        path.moveTo(x + w * 0.5, y)
+        path.lineTo(x + w, y + h * 0.5)
+        path.lineTo(x + w * 0.5, y + h)
+        path.lineTo(x, y + h * 0.5)
+        path.closeSubpath()
+    elif shape_kind == "pentagon":
+        return _regular_polygon_path(rect, 5, -90.0)
+    elif shape_kind == "hexagon":
+        return _regular_polygon_path(rect, 6, -90.0)
+    elif shape_kind == "octagon":
+        return _regular_polygon_path(rect, 8, -67.5)
+    elif shape_kind == "star5":
+        return _star_path(rect, 5, 0.40)
+    elif shape_kind == "star6":
+        return _star_path(rect, 6, 0.50)
+    elif shape_kind == "heart":
+        path.moveTo(x + w * 0.50, y + h * 0.92)
+        path.cubicTo(
+            x + w * 0.04, y + h * 0.62,
+            x - w * 0.02, y + h * 0.14,
+            x + w * 0.27, y + h * 0.08,
+        )
+        path.cubicTo(
+            x + w * 0.41, y + h * 0.05,
+            x + w * 0.50, y + h * 0.22,
+            x + w * 0.50, y + h * 0.26,
+        )
+        path.cubicTo(
+            x + w * 0.50, y + h * 0.22,
+            x + w * 0.59, y + h * 0.05,
+            x + w * 0.73, y + h * 0.08,
+        )
+        path.cubicTo(
+            x + w * 1.02, y + h * 0.14,
+            x + w * 0.96, y + h * 0.62,
+            x + w * 0.50, y + h * 0.92,
+        )
+        path.closeSubpath()
+    elif shape_kind == "speech":
+        bh = h * 0.76
+        r = min(w, bh) * 0.18
+        path.moveTo(x + r, y)
+        path.lineTo(x + w - r, y)
+        path.quadTo(x + w, y, x + w, y + r)
+        path.lineTo(x + w, y + bh - r)
+        path.quadTo(x + w, y + bh, x + w - r, y + bh)
+        path.lineTo(x + w * 0.40, y + bh)
+        path.lineTo(x + w * 0.18, y + h)
+        path.lineTo(x + w * 0.23, y + bh)
+        path.lineTo(x + r, y + bh)
+        path.quadTo(x, y + bh, x, y + bh - r)
+        path.lineTo(x, y + r)
+        path.quadTo(x, y, x + r, y)
+        path.closeSubpath()
+    elif shape_kind == "cloud":
+        path.moveTo(x + w * 0.24, y + h * 0.84)
+        path.cubicTo(x + w * 0.04, y + h * 0.84, x + w * 0.02, y + h * 0.54, x + w * 0.18, y + h * 0.48)
+        path.cubicTo(x + w * 0.14, y + h * 0.24, x + w * 0.38, y + h * 0.12, x + w * 0.54, y + h * 0.24)
+        path.cubicTo(x + w * 0.68, y + h * 0.12, x + w * 0.90, y + h * 0.26, x + w * 0.84, y + h * 0.48)
+        path.cubicTo(x + w * 0.98, y + h * 0.54, x + w * 0.96, y + h * 0.84, x + w * 0.78, y + h * 0.84)
+        path.closeSubpath()
+    elif shape_kind == "lightning":
+        pts = [
+            QPointF(x + w * 0.58, y + h * 0.02),
+            QPointF(x + w * 0.16, y + h * 0.54),
+            QPointF(x + w * 0.48, y + h * 0.54),
+            QPointF(x + w * 0.36, y + h * 0.98),
+            QPointF(x + w * 0.86, y + h * 0.42),
+            QPointF(x + w * 0.54, y + h * 0.42),
+        ]
+        path.addPolygon(QPolygonF(pts))
+        path.closeSubpath()
+    elif shape_kind == "plus":
+        t = 0.34
+        pts = [
+            QPointF(x + w * t, y),
+            QPointF(x + w * (1 - t), y),
+            QPointF(x + w * (1 - t), y + h * t),
+            QPointF(x + w, y + h * t),
+            QPointF(x + w, y + h * (1 - t)),
+            QPointF(x + w * (1 - t), y + h * (1 - t)),
+            QPointF(x + w * (1 - t), y + h),
+            QPointF(x + w * t, y + h),
+            QPointF(x + w * t, y + h * (1 - t)),
+            QPointF(x, y + h * (1 - t)),
+            QPointF(x, y + h * t),
+            QPointF(x + w * t, y + h * t),
+        ]
+        path.addPolygon(QPolygonF(pts))
+        path.closeSubpath()
+    elif shape_kind == "check":
+        path.moveTo(x + w * 0.10, y + h * 0.54)
+        path.lineTo(x + w * 0.40, y + h * 0.84)
+        path.lineTo(x + w * 0.90, y + h * 0.18)
+    elif shape_kind == "cross":
+        path.moveTo(x + w * 0.14, y + h * 0.14)
+        path.lineTo(x + w * 0.86, y + h * 0.86)
+        path.moveTo(x + w * 0.86, y + h * 0.14)
+        path.lineTo(x + w * 0.14, y + h * 0.86)
+    elif shape_kind == "block_arrow":
+        pts = [
+            QPointF(x, y + h * 0.30),
+            QPointF(x + w * 0.56, y + h * 0.30),
+            QPointF(x + w * 0.56, y + h * 0.08),
+            QPointF(x + w, y + h * 0.50),
+            QPointF(x + w * 0.56, y + h * 0.92),
+            QPointF(x + w * 0.56, y + h * 0.70),
+            QPointF(x, y + h * 0.70),
+        ]
+        path.addPolygon(QPolygonF(pts))
+        path.closeSubpath()
+    elif shape_kind == "shield":
+        path.moveTo(x + w * 0.50, y + h * 0.02)
+        path.lineTo(x + w * 0.94, y + h * 0.18)
+        path.lineTo(x + w * 0.90, y + h * 0.52)
+        path.cubicTo(x + w * 0.86, y + h * 0.76, x + w * 0.66, y + h * 0.92, x + w * 0.50, y + h * 0.98)
+        path.cubicTo(x + w * 0.34, y + h * 0.92, x + w * 0.14, y + h * 0.76, x + w * 0.10, y + h * 0.52)
+        path.lineTo(x + w * 0.06, y + h * 0.18)
+        path.closeSubpath()
+    else:
+        path.addRoundedRect(rect, 2.5, 2.5)
+
+    return path
 
 
 def _point_to_segment_dist(p: QPointF, a: QPointF, b: QPointF) -> float:
@@ -58,6 +266,8 @@ def annotation_visual_rect(ann: Annotation) -> QRectF:
         r = step_badge_radius(ann)
         c = ann.points[0]
         return QRectF(c.x() - r, c.y() - r, r * 2, r * 2)
+    if ann.tool == "sticker" and len(ann.points) >= 2:
+        return QRectF(ann.points[0], ann.points[-1]).normalized()
     if ann.tool == "text":
         font = QFont("Segoe UI", ann.font_size, QFont.Weight.DemiBold)
         fm = QFontMetricsF(font)
@@ -85,7 +295,7 @@ def hit_test_annotation(ann: Annotation, pt: QPointF) -> bool:
         r = step_badge_radius(ann) + 4.0
         return math.hypot(pt.x() - ann.points[0].x(), pt.y() - ann.points[0].y()) <= r
 
-    if ann.tool in ("text", "blur", "spotlight"):
+    if ann.tool in ("text", "blur", "spotlight", "sticker"):
         return annotation_visual_rect(ann).adjusted(-4, -4, 4, 4).contains(pt)
 
     if ann.tool in ("line", "arrow") and len(ann.points) >= 2:
@@ -100,33 +310,32 @@ def hit_test_annotation(ann: Annotation, pt: QPointF) -> bool:
                 return True
         return False
 
-    if ann.tool == "rect" and len(ann.points) >= 2:
+    if ann.tool in ("rect", "ellipse", "shape") and len(ann.points) >= 2:
         r = QRectF(ann.points[0], ann.points[-1]).normalized()
-        if ann.filled:
+        kind = ann.shape_kind if ann.tool == "shape" else ann.tool
+        if ann.filled and kind not in STROKE_ONLY_SHAPES:
             return r.adjusted(-4, -4, 4, 4).contains(pt)
-        outer = r.adjusted(-tol, -tol, tol, tol)
-        inner = r.adjusted(tol, tol, -tol, -tol)
-        if not outer.contains(pt):
-            return False
-        if inner.width() > 0 and inner.height() > 0 and inner.contains(pt):
-            return False
-        return True
-
-    if ann.tool == "ellipse" and len(ann.points) >= 2:
-        r = QRectF(ann.points[0], ann.points[-1]).normalized()
-        rx = max(1.0, r.width() / 2.0)
-        ry = max(1.0, r.height() / 2.0)
-        cx, cy = r.center().x(), r.center().y()
-        if ann.filled:
-            return ((pt.x() - cx) / (rx + 4.0)) ** 2 + ((pt.y() - cy) / (ry + 4.0)) ** 2 <= 1.0
-        norm = ((pt.x() - cx) / rx) ** 2 + ((pt.y() - cy) / ry) ** 2
-        if rx < tol or ry < tol:
-            return r.adjusted(-tol, -tol, tol, tol).contains(pt)
-        outer_rx, outer_ry = rx + tol, ry + tol
-        inner_rx, inner_ry = max(1.0, rx - tol), max(1.0, ry - tol)
-        in_outer = ((pt.x() - cx) / outer_rx) ** 2 + ((pt.y() - cy) / outer_ry) ** 2 <= 1.0
-        in_inner = ((pt.x() - cx) / inner_rx) ** 2 + ((pt.y() - cy) / inner_ry) ** 2 < 1.0
-        return in_outer and not in_inner
+        if kind == "rect":
+            outer = r.adjusted(-tol, -tol, tol, tol)
+            inner = r.adjusted(tol, tol, -tol, -tol)
+            if not outer.contains(pt):
+                return False
+            if inner.width() > 0 and inner.height() > 0 and inner.contains(pt):
+                return False
+            return True
+        if kind == "ellipse":
+            rx = max(1.0, r.width() / 2.0)
+            ry = max(1.0, r.height() / 2.0)
+            cx, cy = r.center().x(), r.center().y()
+            if rx < tol or ry < tol:
+                return r.adjusted(-tol, -tol, tol, tol).contains(pt)
+            outer_rx, outer_ry = rx + tol, ry + tol
+            inner_rx, inner_ry = max(1.0, rx - tol), max(1.0, ry - tol)
+            in_outer = ((pt.x() - cx) / outer_rx) ** 2 + ((pt.y() - cy) / outer_ry) ** 2 <= 1.0
+            in_inner = ((pt.x() - cx) / inner_rx) ** 2 + ((pt.y() - cy) / inner_ry) ** 2 < 1.0
+            return in_outer and not in_inner
+        # General vector shapes: hit-test bounding box with slight tolerance
+        return r.adjusted(-6, -6, 6, 6).contains(pt)
 
     return annotation_visual_rect(ann).contains(pt)
 
@@ -210,7 +419,6 @@ def draw_annotation(
             head_len = max(14.0, ann.width * 3.8)
             head_angle = math.radians(26)
 
-            # Shorten shaft slightly so it meets arrowhead cleanly
             shaft_end = QPointF(
                 p2.x() - math.cos(angle) * (head_len * 0.65),
                 p2.y() - math.sin(angle) * (head_len * 0.65),
@@ -231,38 +439,47 @@ def draw_annotation(
             painter.setBrush(ann.color)
             painter.drawPolygon(QPolygonF([p2, wing1, wing2]))
 
-    elif ann.tool == "rect" and len(pts) >= 2:
+    elif ann.tool in ("rect", "ellipse", "shape") and len(pts) >= 2:
         rect = QRectF(pts[0], pts[-1]).normalized()
-        if ann.filled:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(ann.color)
-            painter.drawRoundedRect(rect, 4.0, 4.0)
-        else:
-            pen = QPen(
-                ann.color,
-                ann.width,
-                Qt.PenStyle.SolidLine,
-                Qt.PenCapStyle.RoundCap,
-                Qt.PenJoinStyle.RoundJoin,
-            )
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect, 3.0, 3.0)
+        kind = ann.shape_kind if ann.tool == "shape" else ann.tool
+        if rect.width() >= 1.0 or rect.height() >= 1.0:
+            path = build_shape_path(kind, rect)
+            if kind in STROKE_ONLY_SHAPES:
+                stroke_w = max(ann.width, int(round(ann.width * (1.8 if ann.filled else 1.15))))
+                pen = QPen(
+                    ann.color,
+                    stroke_w,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+            elif ann.filled:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(ann.color)
+                painter.drawPath(path)
+            else:
+                pen = QPen(
+                    ann.color,
+                    ann.width,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
 
-    elif ann.tool == "ellipse" and len(pts) >= 2:
+    elif ann.tool == "sticker" and ann.sticker_id and len(pts) >= 2:
         rect = QRectF(pts[0], pts[-1]).normalized()
-        if ann.filled:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(ann.color)
-            painter.drawEllipse(rect)
-        else:
-            pen = QPen(ann.color, ann.width, Qt.PenStyle.SolidLine)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(rect)
+        if rect.width() >= 4.0 and rect.height() >= 4.0:
+            from .stickers import draw_sticker
+
+            draw_sticker(painter, ann.sticker_id, rect)
 
     elif ann.tool == "blur" and len(pts) >= 2 and source_pixmap is not None:
-        # Pixelate region from the original un-dimmed desktop snapshot
         logical_src_rect = QRectF(ann.points[0], ann.points[-1]).normalized()
         dest_rect = QRectF(pts[0], pts[-1]).normalized()
         if logical_src_rect.width() >= 2 and logical_src_rect.height() >= 2:
@@ -315,7 +532,6 @@ def draw_annotation(
             painter.setPen(fg)
             painter.drawText(pts[0], ann.text)
         else:
-            # Subtle drop shadow for legibility on any background
             shadow_color = QColor(0, 0, 0, 160) if ann.color.lightness() > 90 else QColor(255, 255, 255, 160)
             painter.setPen(shadow_color)
             painter.drawText(pts[0] + QPointF(1.5, 1.5), ann.text)
@@ -325,17 +541,14 @@ def draw_annotation(
     elif ann.tool == "step":
         c = pts[0]
         r = step_badge_radius(ann)
-        # Subtle elevation shadow
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(0, 0, 0, 110))
         painter.drawEllipse(c + QPointF(0, 2.0), r + 0.8, r + 0.8)
 
-        # Badge circle with crisp white ring
         painter.setPen(QPen(QColor("#FFFFFF"), 2.0))
         painter.setBrush(ann.color)
         painter.drawEllipse(c, r, r)
 
-        # Centered bold number
         num_str = str(ann.step_number)
         font_pt = max(9, int(round(r * (0.72 if len(num_str) == 1 else 0.58))))
         font = QFont("Segoe UI", font_pt, QFont.Weight.Bold)

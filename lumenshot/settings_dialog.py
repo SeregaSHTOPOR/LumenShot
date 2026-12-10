@@ -690,6 +690,46 @@ class SettingsDialog(QDialog):
         fmt_row.addLayout(pref_col, 2)
         lay.addLayout(fmt_row)
 
+        # Screen recording format & FPS
+        rec_row = QHBoxLayout()
+        rec_row.setSpacing(12)
+        rec_fmt_col = QVBoxLayout()
+        rec_fmt_col.addWidget(QLabel(tr("lbl_rec_format"), inner))
+        self._rec_format_combo = QComboBox(inner)
+        import shutil as _shutil
+
+        rec_items = [
+            ("mp4", "MP4 (H.264)"),
+            ("gif", "GIF (Анимация)"),
+            ("webp", "WebP (Анимация)"),
+            ("apng", "APNG (Без потерь)"),
+            ("avi", "AVI (Motion-JPEG)"),
+        ]
+        if _shutil.which("ffmpeg"):
+            rec_items.extend([("webm", "WebM (VP9)"), ("mkv", "MKV (H.264)")])
+        for key, label in rec_items:
+            self._rec_format_combo.addItem(label, key)
+        ridx = self._rec_format_combo.findData((self._config.record_format or "mp4").lower())
+        if ridx >= 0:
+            self._rec_format_combo.setCurrentIndex(ridx)
+        rec_fmt_col.addWidget(self._rec_format_combo)
+
+        rec_fps_col = QVBoxLayout()
+        rec_fps_col.addWidget(QLabel(tr("lbl_rec_fps"), inner))
+        self._rec_fps_combo = QComboBox(inner)
+        for fps_val in (10, 12, 15, 20, 24, 30):
+            self._rec_fps_combo.addItem(f"{fps_val} FPS", fps_val)
+        fidx = self._rec_fps_combo.findData(int(self._config.record_fps))
+        if fidx >= 0:
+            self._rec_fps_combo.setCurrentIndex(fidx)
+        else:
+            self._rec_fps_combo.setCurrentIndex(2)  # 15 FPS
+        rec_fps_col.addWidget(self._rec_fps_combo)
+
+        rec_row.addLayout(rec_fmt_col, 2)
+        rec_row.addLayout(rec_fps_col, 1)
+        lay.addLayout(rec_row)
+
         q_row = QHBoxLayout()
         q_row.addWidget(QLabel(tr("lbl_quality"), inner))
         q_row.addStretch()
@@ -794,6 +834,8 @@ class SettingsDialog(QDialog):
         self._config.save_dir = self._save_dir_edit.text().strip() or get_default_save_dir()
         self._config.image_format = self._format_combo.currentText()
         self._config.filename_prefix = self._prefix_edit.text().strip() or "LumenShot"
+        self._config.record_format = str(self._rec_format_combo.currentData() or "mp4")
+        self._config.record_fps = int(self._rec_fps_combo.currentData() or 15)
         self._config.jpeg_quality = int(self._quality_slider.value())
         self._config.copy_on_quick_save = self._copy_qsave_cb.isChecked()
         self._config.copy_as_file_on_quick_save = self._copy_file_cb.isChecked()
